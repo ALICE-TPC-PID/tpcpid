@@ -68,3 +68,16 @@ class tpc_reg_full_mse_loss(object):
     def __call__(self, input, target, weights=1.):
         # The two tensors have different size, thats why the mean is taken on the first summand and then again on the second and third summand 
         return torch.mean(torch.pow(weights * (input - target).flatten(),2)) + torch.mean(torch.pow(torch.maximum(torch.tensor(0), torch.abs(input.T[0].flatten())-self.reg_mean),2) + torch.pow(torch.maximum(torch.tensor(0), torch.abs(input.T[1].flatten() - input.T[0].flatten())-self.reg_sigma),2))
+
+
+class sigmaref_full_loss(object):
+    """Loss of the NNv7 FULL network (SigmaRefFull), on outputs and targets [mu, mu + sigma]:
+        mean( ((mu - mu_t) / sigma_ref)^2 ) + lam * mean( ((sigma - sigma_t) / sigma_ref)^2 )
+    Both terms are in units of sigma_ref, i.e. approximately nsigma shifts."""
+    def __init__(self, sigma_ref=0.07, lam=4.):
+        self.sigma_ref = sigma_ref
+        self.lam = lam
+    def __call__(self, input, target, weights=1.):
+        d_mu = (input[:, 0] - target[:, 0]) / self.sigma_ref
+        d_sigma = ((input[:, 1] - input[:, 0]) - (target[:, 1] - target[:, 0])) / self.sigma_ref
+        return torch.mean(d_mu**2) + self.lam * torch.mean(d_sigma**2)

@@ -470,6 +470,16 @@ class NN():
                                 dynamic_shapes={"x": {0: torch.export.Dim("batch_size")}}
             )
 
+            # Outputs built with Slice/Concat (e.g. SigmaRefFull) get their batch dimension frozen to 1 by the
+            # down-conversion to opset 14: restore the dynamic batch dimension of the output
+            onnx_model = onnx.load(path)
+            out_dim = onnx_model.graph.output[0].type.tensor_type.shape.dim[0]
+            if not out_dim.dim_param:
+                out_dim.dim_param = "batch_size"
+                del onnx_model.graph.value_info[:]   # drop stale intermediate shapes and re-infer them
+                onnx_model = onnx.shape_inference.infer_shapes(onnx_model)
+                onnx.save(onnx_model, path)
+
 
     def check_onnx(self,path="./net_onnx.pt"):
         if self.rank == 0:

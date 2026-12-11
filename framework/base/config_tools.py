@@ -21,8 +21,44 @@ def write_config(CONFIG, path = "../configuration.json"):
     with open(path_config, "w") as f:
         json.dump(CONFIG, f, indent=4)
 
+# Inputs of NNv6 and NNv7, in the order expected by the networks (and by O2Physics)
+NN_INPUTS_V6 = [
+    "fTPCInnerParam",
+    "fTgl",
+    "fSigned1Pt",
+    "fMass",
+    "fNormMultTPC",
+    "fNormNClustersTPC",
+    "fFt0Occ",
+    "fHadronicRate",
+    "fPhi",                 # local phi, within the TPC sector: phi mod (pi/9)
+    "fPhiGlobal",           # global phi in [0, 2pi)
+    "fNClsTPCPIDOverTPC",   # sqrt(N_TPC / N_PID)
+    "fNClsSharedOverTPC",   # N_shared / N_TPC
+]
+
+# FULL network of NNv6 and NNv7 (both trained from the MEAN and SIGMA networks):
+#   NNv6: plain MSE on [mu, mu + sigma]
+#   NNv7: "sigmaref" loss, mu and sigma learned in units of sigmaRef, sigma > 0 by construction
+FULL_NETWORK_SETTINGS = {
+    6: {"loss": "mse", "n_layers": 8, "n_neurons": 10},
+    7: {"loss": "sigmaref", "n_layers": 8, "n_neurons": 10, "sigma_ref": 0.07, "lambda": 4.0},
+}
+
 #Reads config and evaluates NN version
 def evaluate_nn_version(config):
+    labels_x = config["createTrainingDatasetOptions"]["labels_x"]
+    full_loss = config.get("trainNeuralNetOptions", {}).get("fullNetworkLoss", "mse")
+    if full_loss not in ("mse", "sigmaref"):
+        raise ValueError(f"trainNeuralNetOptions.fullNetworkLoss must be 'mse' or 'sigmaref', not '{full_loss}'")
+    new_inputs = {"fPhiGlobal", "fNClsTPCPIDOverTPC", "fNClsSharedOverTPC"}
+    if new_inputs & set(labels_x) or full_loss == "sigmaref":
+        # NNv6 / NNv7: fixed input list, the version only differs in the FULL network
+        if list(labels_x) != NN_INPUTS_V6:
+            raise ValueError(f"NNv6 / NNv7 require labels_x = {NN_INPUTS_V6} (in this order), got {labels_x}")
+        if config['createTrainingDatasetOptions'].get('phiEntrance', {}).get('activate', False):
+            raise ValueError("NNv6 / NNv7 are defined without the phi recalculation at the TPC entrance (phiEntrance)")
+        return 7 if full_loss == "sigmaref" else 6
     version = 1
     if "fFt0Occ" in config["createTrainingDatasetOptions"]["labels_x"]:
         version = 2
@@ -43,7 +79,7 @@ def add_name_and_path(config):
     if "fHadronicRate" in config["createTrainingDatasetOptions"]["labels_x"]:
         config["dataset"]["HadronicRate"] = "True"
 
-    if "fPhi" in config["createTrainingDatasetOptions"]["labels_x"]:
+    if "fPhi" in config["createTrainingDatasetOptions"]["labels_x"] or "fPhiGlobal" in config["createTrainingDatasetOptions"]["labels_x"]:
         config["dataset"]["Phi"] = "True"
 
     dataset = config.get('dataset', {})

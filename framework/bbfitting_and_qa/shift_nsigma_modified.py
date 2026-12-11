@@ -15,6 +15,32 @@ import argparse
 #Returns the config array
 CONFIG = None   # module-level
 
+def optional_count_branches():
+    """Raw cluster-count branches copied only when a training variable needs them (NNv6, NNv7):
+    fNormNClustersTPCPID for fNClsTPCPIDOverTPC, fNormNClustersShared for fNClsSharedOverTPC."""
+    labels_x = CONFIG['createTrainingDatasetOptions']['labels_x']
+    branches = []
+    if "fNClsTPCPIDOverTPC" in labels_x:
+        branches.append("fNormNClustersTPCPID")
+    if "fNClsSharedOverTPC" in labels_x:
+        branches.append("fNormNClustersShared")
+    return branches
+
+def v0_momentum_consistency_cut():
+    """Settings of the optional V0-daughter momentum-consistency cut, or None if it is not active.
+
+    Configured in createTrainingDatasetOptions as
+        "v0MomentumConsistency": {"activate": true, "maxRelDiff": 0.25, "minMomentum": 1.0}
+    V0 daughters with fTPCInnerParam > minMomentum are rejected if
+        |fTPCInnerParam / p_global - 1| > maxRelDiff,   p_global = sqrt(1 + fTgl^2) / |fSigned1Pt|.
+    This removes low-momentum tracks with a grossly overestimated TPC inner momentum, which otherwise
+    appear as a band at negative nsigma at high momentum. Below minMomentum the energy loss before the
+    TPC makes the ratio < 1 for slow particles (e.g. protons below 0.5 GeV/c), so no cut is applied there."""
+    opts = CONFIG['createTrainingDatasetOptions'].get('v0MomentumConsistency', {})
+    if not opts.get('activate', False):
+        return None
+    return float(opts.get('maxRelDiff', 0.25)), float(opts.get('minMomentum', 1.0))
+
 def collect_latest_trees(directory, prefix=""):
     """Recursively collect the latest-cycle TTrees from a ROOT directory."""
     trees = {}
@@ -195,6 +221,7 @@ def create_output_tree(tree_name, title, output_file):
         "fFt0Occ",
         "fHadronicRate",
     ]
+    float_branch_names += optional_count_branches()
     int_branch_names = ["fPidIndex", "fRunNumber"]
 
     buffers = {}
@@ -262,6 +289,12 @@ def update_v0_tree(tree, name, calculate_dEdx, output_V0_tree, buffers):
     tree.SetBranchAddress("fNormNClustersTPC", fNormNClustersTPC)
     tree.SetBranchAddress("fFt0Occ", fFt0Occ)
     tree.SetBranchAddress("fHadronicRate", fHadronicRate)
+    optional_in = {}
+    for branch in optional_count_branches():
+        if not tree.GetBranch(branch):
+            raise RuntimeError(f"Branch {branch} not found in input tree {name}")
+        optional_in[branch] = array.array('f', [0.0])
+        tree.SetBranchAddress(branch, optional_in[branch])
 
     fsY = buffers["fY"]
     fsEta = buffers["fEta"]
@@ -299,6 +332,12 @@ def update_v0_tree(tree, name, calculate_dEdx, output_V0_tree, buffers):
     nProtonV0 = 0
     nRestV0 = 0
 
+    pcons = v0_momentum_consistency_cut()
+    nRejectedPcons = {0: 0, 2: 0, 3: 0, 4: 0, -1: 0}
+    if pcons:
+        LOG.info(f"V0 momentum-consistency cut active: reject |fTPCInnerParam/p_global - 1| > {pcons[0]} "
+                 f"for fTPCInnerParam > {pcons[1]} GeV/c")
+
     for i in range(nentries):
         tree.GetEntry(i)
 
@@ -317,6 +356,13 @@ def update_v0_tree(tree, name, calculate_dEdx, output_V0_tree, buffers):
 
             # return False
 
+        # Optional cleaning: TPC inner momentum must agree with the global momentum
+        if pcons and fTPCInnerParam[0] > pcons[1]:
+            p_global = (1.0 + fTgl[0] * fTgl[0]) ** 0.5 / abs(fSigned1Pt[0]) if fSigned1Pt[0] != 0 else 0.
+            if p_global <= 0 or abs(fTPCInnerParam[0] / p_global - 1.0) > pcons[0]:
+                nRejectedPcons[pid_index if pid_index in nRejectedPcons else -1] += 1
+                continue
+
         # Copy values to output arrays
         fsY[0] = fY[0]
         fsEta[0] = fEta[0]
@@ -333,6 +379,8 @@ def update_v0_tree(tree, name, calculate_dEdx, output_V0_tree, buffers):
         fsNormNClustersTPC[0] = fNormNClustersTPC[0]
         fsFt0Occ[0] = fFt0Occ[0]
         fsHadronicRate[0] = fHadronicRate[0]
+        for branch, value in optional_in.items():
+            buffers[branch][0] = value[0]
 
         expected_dEdx = calculate_dEdx(fsBetaGamma[0])
         fsInvDeDxExpTPC[0] = 1.0 / expected_dEdx if expected_dEdx != 0 else 0
@@ -353,6 +401,9 @@ def update_v0_tree(tree, name, calculate_dEdx, output_V0_tree, buffers):
         #writes every single entry to the output root tree
         output_V0_tree.Fill()
     LOG.info(f"Particles found in V0 tree {name}: Electrons={nElectronV0}, Pions={nPionV0}, Kaons={nKaonV0}, Protons={nProtonV0}, Rest={nRestV0}")
+    if pcons:
+        LOG.info(f"Rejected by V0 momentum-consistency cut in {name}: Electrons={nRejectedPcons[0]}, Pions={nRejectedPcons[2]}, "
+                 f"Kaons={nRejectedPcons[3]}, Protons={nRejectedPcons[4]}, Rest={nRejectedPcons[-1]}")
     return True
 
 def update_tpctof_tree(tree, name, calculate_dEdx, output_tpctof_tree, buffers):
@@ -407,6 +458,12 @@ def update_tpctof_tree(tree, name, calculate_dEdx, output_tpctof_tree, buffers):
     tree.SetBranchAddress("fNormNClustersTPC", fNormNClustersTPC)
     tree.SetBranchAddress("fFt0Occ", fFt0Occ)
     tree.SetBranchAddress("fHadronicRate", fHadronicRate)
+    optional_in = {}
+    for branch in optional_count_branches():
+        if not tree.GetBranch(branch):
+            raise RuntimeError(f"Branch {branch} not found in input tree {name}")
+        optional_in[branch] = array.array('f', [0.0])
+        tree.SetBranchAddress(branch, optional_in[branch])
 
     fsY = buffers["fY"]
     fsEta = buffers["fEta"]
@@ -472,6 +529,8 @@ def update_tpctof_tree(tree, name, calculate_dEdx, output_tpctof_tree, buffers):
         fsNormNClustersTPC[0] = fNormNClustersTPC[0]
         fsFt0Occ[0] = fFt0Occ[0]
         fsHadronicRate[0] = fHadronicRate[0]
+        for branch, value in optional_in.items():
+            buffers[branch][0] = value[0]
 
         expected_dEdx = calculate_dEdx(fsBetaGamma[0])
         fsInvDeDxExpTPC[0] = 1.0 / expected_dEdx if expected_dEdx != 0 else 0
