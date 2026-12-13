@@ -38,7 +38,7 @@ class NN():
                  optimizer=optim.Adam, scheduler=optim.lr_scheduler.ReduceLROnPlateau,
                  learning_rate=0.01, weight_decay=0, loss_function=nn.MSELoss(), weights=False,
                  verbose=True, nsamples=np.inf, copy_to_device = 1, patience=5, factor=0.5,
-                 shuffle_every_epoch=False, device=None, cpu_threads=None):
+                 shuffle_every_epoch=False, device=None, cpu_threads=1):
 
         self.rank = 0
         self.worldsize = 1
@@ -98,7 +98,7 @@ class NN():
                 if self.verbose:
                     print("\nRunning on MPS\n")
             else:
-                if cpu_threads is not None:  # default: PyTorch default, i.e. OMP_NUM_THREADS (= cpus-per-task in TRAIN.sh)
+                if cpu_threads is not None:
                     torch.set_num_threads(int(cpu_threads))
                 if self.verbose:
                     print("\nRunning on CPU")
