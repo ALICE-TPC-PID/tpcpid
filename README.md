@@ -112,7 +112,7 @@ Most important settings
 - ```process```: Describes the processes which are to be executed. These are used in ```run/src/run_framework.py```
 - ```trainNeuralNetOptions```: Specifies all the options which are used to train the neural networks
     - Set the path to the nnconfig.py (```trainNeuralNetOptions/configuration```) correctly. You will not need to modify it, the default settings should be fine for running.
-    - ```trainNeuralNetOptions/numberOfEpochsFull``` (optional): number of epochs of the FULL network, default ```numberOfEpochs```. ```trainNeuralNetOptions/slurm/time_full``` (optional) sets a separate time limit for the FULL job.
+    - ```trainNeuralNetOptions/numberOfEpochsFull``` (optional): number of epochs of the FULL network, default ```numberOfEpochs```. All trainings share ```trainNeuralNetOptions/slurm/time```, so set it large enough for the FULL network.
 
 ### NN versions
 

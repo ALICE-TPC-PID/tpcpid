@@ -456,6 +456,10 @@ class NN():
 
             model = model.to("cpu", dtype=torch.float32)
             example_data = example_data.to(device="cpu", dtype=torch.float32)
+            # torch.export specialises dimensions of size 1: with a single example track, outputs built with
+            # Slice/Concat (e.g. SigmaRefFull) get a fixed batch dimension of 1. Export with at least 2 tracks.
+            if example_data.dim() > 1 and example_data.shape[0] == 1:
+                example_data = example_data.repeat(2, 1)
 
             torch.onnx.export(model,                                            # model being run
                                 example_data,                                   # model input (or a tuple for multiple inputs)
@@ -469,16 +473,6 @@ class NN():
                                 dynamo=True,                                    # Disable torchdynamo for export: FIXME This needs to be tested with dynamic_axes=... being changed to dynamic_shapes=({0: torch.export.Dim("batch_size")},),
                                 dynamic_shapes={"x": {0: torch.export.Dim("batch_size")}}
             )
-
-            # Outputs built with Slice/Concat (e.g. SigmaRefFull) get their batch dimension frozen to 1 by the
-            # down-conversion to opset 14: restore the dynamic batch dimension of the output
-            onnx_model = onnx.load(path)
-            out_dim = onnx_model.graph.output[0].type.tensor_type.shape.dim[0]
-            if not out_dim.dim_param:
-                out_dim.dim_param = "batch_size"
-                del onnx_model.graph.value_info[:]   # drop stale intermediate shapes and re-infer them
-                onnx_model = onnx.shape_inference.infer_shapes(onnx_model)
-                onnx.save(onnx_model, path)
 
 
     def check_onnx(self,path="./net_onnx.pt"):

@@ -101,14 +101,10 @@ if scheduler == "slurm":
 
     if execution_mode == "FULL":
         ### Submit job for full network calculation
-        # optional separate time limit for the FULL job (e.g. with numberOfEpochsFull > numberOfEpochs);
-        # the sbatch option overrides the #SBATCH --time of TRAIN.sh
-        time_full = CONFIG["trainNeuralNetOptions"].get("slurm", {}).get("time_full")
-        time_opt = f"--time={time_full} " if time_full else ""
         out = subprocess.check_output(
             "sbatch --output={0}/networks/network_full/job.out "
-            "--error={0}/networks/network_full/job.err {3}"
-            "--dependency=afterok:{1} {0}/TRAIN.sh {2} FULL".format(output_folder, job_ids[-1], args.config, time_opt),
+            "--error={0}/networks/network_full/job.err "
+            "--dependency=afterok:{1} {0}/TRAIN.sh {2} FULL".format(output_folder, job_ids[-1], args.config),
             shell=True
         ).decode().strip('\n')
         LOG.info(out)
