@@ -43,6 +43,18 @@ PhiBool = "fPhi" in CONFIG['createTrainingDatasetOptions']['labels_x']
 if PhiBool:
     LOG.debug("Using Phi option")
 
+PhiGlobalBool = "fPhiGlobal" in CONFIG['createTrainingDatasetOptions']['labels_x']
+if PhiGlobalBool:
+    LOG.debug("Using global Phi option")
+
+NClRatioBool = "fNClsTPCPIDOverTPC" in CONFIG['createTrainingDatasetOptions']['labels_x']
+if NClRatioBool:
+    LOG.debug("Using fNClsTPCPIDOverTPC option")
+
+NClSharedBool = "fNClsSharedOverTPC" in CONFIG['createTrainingDatasetOptions']['labels_x']
+if NClSharedBool:
+    LOG.debug("Using fNClsSharedOverTPC option")
+
 ### Data preparation
 
 ## Loading data and models
@@ -379,6 +391,21 @@ if PhiBool:
 else:
     LOG.debug("No folder for QA plots for Phi (disabled)")
 
+if PhiGlobalBool:
+    os.system("rm -rf " + qa_dir + "/fPhiGlobal")
+    os.makedirs(qa_dir + "/fPhiGlobal")
+    LOG.debug("Created folder for QA plots for global Phi")
+
+if NClRatioBool:
+    os.system("rm -rf " + qa_dir + "/fNClsTPCPIDOverTPC")
+    os.makedirs(qa_dir + "/fNClsTPCPIDOverTPC")
+    LOG.debug("Created folder for QA plots for fNClsTPCPIDOverTPC")
+
+if NClSharedBool:
+    os.system("rm -rf " + qa_dir + "/fNClsSharedOverTPC")
+    os.makedirs(qa_dir + "/fNClsSharedOverTPC")
+    LOG.debug("Created folder for QA plots for fNClsSharedOverTPC")
+
 for i, mass in enumerate(np.sort(np.unique(fit_data[:,labels=='fMass'].flatten()))):
 
     def transform_ncl(x):
@@ -432,6 +459,17 @@ for i, mass in enumerate(np.sort(np.unique(fit_data[:,labels=='fMass'].flatten()
     QA2D_NSigma_vs_Var(i, mass, plot_against = 'fNormNClustersTPC', log_x = scaling_x['fNormNClustersTPC'], bins_sig_mean = 152, range_hists = [ranges['fNormNClustersTPC']]*6, transform_x = transform_ncl, xlabel = r'NCl', plot_mode="rel_sigma")
     QA2D_NSigma_vs_Var(i, mass, plot_against = 'fNormNClustersTPC', log_x = scaling_x['fNormNClustersTPC'], bins_sig_mean = 152, range_hists = [ranges['fNormNClustersTPC']]*6, transform_x = transform_ncl, xlabel = r'NCl', plot_mode="raw_relsigma_fitted")
 
+    if(NClRatioBool):
+        # fNClsTPCPIDOverTPC = sqrt(N_TPC/N_PID); plotted as the cluster fraction N_PID/N_TPC = 1/x^2
+        transform_ratio = lambda x: 1. / x**2
+        for kw in (dict(), dict(useNN=False), dict(plot_mode="rel_sigma"), dict(plot_mode="raw_relsigma_fitted")):
+            QA2D_NSigma_vs_Var(i, mass, plot_against = 'fNClsTPCPIDOverTPC', log_x = False, bins_sig_mean = 100, range_hists = [[0., 1.05]]*6, transform_x = transform_ratio, xlabel = r'NCl TPC PID / NCl TPC', **kw)
+
+    if(NClSharedBool):
+        # fNClsSharedOverTPC = N_shared / N_TPC, already a fraction in [0, 1]
+        for kw in (dict(), dict(useNN=False), dict(plot_mode="rel_sigma"), dict(plot_mode="raw_relsigma_fitted")):
+            QA2D_NSigma_vs_Var(i, mass, plot_against = 'fNClsSharedOverTPC', log_x = False, bins_sig_mean = 100, range_hists = [[0., 1.]]*6, xlabel = r'NCl shared / NCl TPC', **kw)
+
     QA2D_NSigma_vs_Var(i, mass, plot_against = 'fNormMultTPC', log_x = scaling_x['fNormMultTPC'], range_hists = [ranges['fNormMultTPC']]*6, xlabel = r'norm. TPC multiplicity')
     QA2D_NSigma_vs_Var(i, mass, plot_against = 'fNormMultTPC', log_x = scaling_x['fNormMultTPC'], range_hists = [ranges['fNormMultTPC']]*6, useNN=False, xlabel = r'norm. TPC multiplicity')
     QA2D_NSigma_vs_Var(i, mass, plot_against = 'fNormMultTPC', log_x = scaling_x['fNormMultTPC'], range_hists = [ranges['fNormMultTPC']]*6, xlabel = r'norm. TPC multiplicity', plot_mode="rel_sigma")
@@ -453,6 +491,12 @@ for i, mass in enumerate(np.sort(np.unique(fit_data[:,labels=='fMass'].flatten()
         QA2D_NSigma_vs_Var(i, mass, plot_against = 'fPhi', log_x = False, range_hists = [[-0.03,0.38]]*6, useNN=False, xlabel = r'phi - k*pi/9')
         QA2D_NSigma_vs_Var(i, mass, plot_against = 'fPhi', log_x = False, range_hists = [[-0.03,0.38]]*6, plot_mode="rel_sigma",xlabel = r'phi - k*pi/9')
         QA2D_NSigma_vs_Var(i, mass, plot_against = 'fPhi', log_x = False, range_hists = [[-0.03,0.38]]*6, plot_mode="raw_relsigma_fitted",xlabel = r'phi - k*pi/9')
+
+    if(PhiGlobalBool):
+        QA2D_NSigma_vs_Var(i, mass, plot_against = 'fPhiGlobal', log_x = False, range_hists = [[-0.05,6.34]]*6, xlabel = r'phi [rad]')
+        QA2D_NSigma_vs_Var(i, mass, plot_against = 'fPhiGlobal', log_x = False, range_hists = [[-0.05,6.34]]*6, useNN=False, xlabel = r'phi [rad]')
+        QA2D_NSigma_vs_Var(i, mass, plot_against = 'fPhiGlobal', log_x = False, range_hists = [[-0.05,6.34]]*6, plot_mode="rel_sigma",xlabel = r'phi [rad]')
+        QA2D_NSigma_vs_Var(i, mass, plot_against = 'fPhiGlobal', log_x = False, range_hists = [[-0.05,6.34]]*6, plot_mode="raw_relsigma_fitted",xlabel = r'phi [rad]')
 
 separation_power(useNN=1, useMassAssumption=0)
 separation_power(useNN=0, useMassAssumption=0)

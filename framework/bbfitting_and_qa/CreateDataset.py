@@ -94,16 +94,30 @@ write_config(CONFIG, args.config)
 LABELS_X = CONFIG['createTrainingDatasetOptions']['labels_x']
 LABELS_Y = CONFIG['createTrainingDatasetOptions']['labels_y']
 import_labels = [*LABELS_Y, *LABELS_X, 'fPidIndex','fRunNumber']
-LOG.debug(f"Data import labels are {import_labels}")
+# Derived inputs of NNv6 / NNv7, which are not branches of the skimmed tree:
+#   fPhiGlobal         : copy of the raw fPhi, before fPhi is folded into the TPC sector
+#   fNClsTPCPIDOverTPC : computed from fNormNClustersTPCPID (raw count) and fNormNClustersTPC
+#   fNClsSharedOverTPC : computed from fNormNClustersShared (raw count) and fNormNClustersTPC
+use_phi_global = "fPhiGlobal" in LABELS_X
+use_ncl_ratio = "fNClsTPCPIDOverTPC" in LABELS_X
+use_shared_ratio = "fNClsSharedOverTPC" in LABELS_X
+if use_phi_global and "fPhi" not in LABELS_X:
+    raise ValueError("fPhiGlobal is only defined together with fPhi in labels_x")
+if (use_ncl_ratio or use_shared_ratio) and "fNormNClustersTPC" not in LABELS_X:
+    raise ValueError("fNClsTPCPIDOverTPC and fNClsSharedOverTPC need fNormNClustersTPC in labels_x")
+tree_labels = [l for l in import_labels if l != "fPhiGlobal"]
+tree_labels = ["fNormNClustersTPCPID" if l == "fNClsTPCPIDOverTPC" else l for l in tree_labels]
+tree_labels = ["fNormNClustersShared" if l == "fNClsSharedOverTPC" else l for l in tree_labels]
+LOG.debug(f"Data import labels are {import_labels}, read from the tree as {tree_labels}")
 
 ## Loading data and models
 
 cload = load_tree()
 TTree = cload.trees(dir_tree)
 if mode=="full":
-    labels, fit_data = cload.load(use_vars=import_labels, path=dir_tree, load_latest=True, verbose=True)
+    labels, fit_data = cload.load(use_vars=tree_labels, path=dir_tree, load_latest=True, verbose=True)
 else:
-    v0_labels, v0_data = cload.load(use_vars=import_labels, path=dir_tree, key="O2V0Tree", load_latest=True, verbose=True)
+    v0_labels, v0_data = cload.load(use_vars=tree_labels, path=dir_tree, key="O2V0Tree", load_latest=True, verbose=True)
 
     ### Armenteros Podolanski selection
     alphaQt_l, alphaQt_d = cload.load(use_vars=["fAlphaV0", "fQtV0"], path=dir_tree, key="O2V0Tree", load_latest=True, verbose=True)
@@ -123,7 +137,7 @@ else:
 
     del alphaQt_d, alphaQt_l
 
-    tpctof_labels, tpctof_data = cload.load(use_vars=import_labels, path=dir_tree, key="O2tpctofTree", load_latest=True, verbose=True)
+    tpctof_labels, tpctof_data = cload.load(use_vars=tree_labels, path=dir_tree, key="O2tpctofTree", load_latest=True, verbose=True)
 
     labels = tpctof_labels
     fit_data = v0_data[mask_accept_V0]
@@ -162,6 +176,38 @@ if "fHadronicRate" in CONFIG['createTrainingDatasetOptions']['labels_x']:
     fHadronicRate_index = np.where(labels == 'fHadronicRate')[0][0]  # Locate the index of fHadronicRate in labels
     fit_data[:, fHadronicRate_index] = normalizations["fHadronicRate"](fit_data[:, fHadronicRate_index])
     LOG.debug("Using Hadronic Rate option in CreateDataset")
+
+# fPhiGlobal: raw global phi, copied before fPhi is converted to the within-sector phi below
+if use_phi_global:
+    phi_raw_index = np.where(labels == 'fPhi')[0][0]
+    fit_data = np.hstack((fit_data, fit_data[:, phi_raw_index:phi_raw_index + 1]))
+    labels = np.append(np.asarray(labels).astype(str), "fPhiGlobal")
+    LOG.info("Using fPhiGlobal = raw global phi, together with fPhi = within-sector phi")
+
+# fNClsTPCPIDOverTPC = sqrt(N_TPC / N_PID): fNormNClustersTPCPID (raw count) normalised as sqrt(152/N_PID),
+# divided by fNormNClustersTPC = sqrt(152/N_TPC)
+if use_ncl_ratio:
+    labels = np.array(["fNClsTPCPIDOverTPC" if l == "fNormNClustersTPCPID" else l for l in labels])
+    ratio_index = np.where(labels == 'fNClsTPCPIDOverTPC')[0][0]
+    ncl_index = np.where(labels == 'fNormNClustersTPC')[0][0]
+    mask_ratio = (fit_data[:, ratio_index] > 0) & (fit_data[:, ncl_index] > 0)
+    LOG.info(f"Removing {np.sum(~mask_ratio)} of {len(mask_ratio)} tracks with fNormNClustersTPCPID <= 0 or fNormNClustersTPC <= 0")
+    fit_data = fit_data[mask_ratio]
+    fit_data[:, ratio_index] = np.sqrt(152. / fit_data[:, ratio_index]) / fit_data[:, ncl_index]
+    LOG.info("Using fNClsTPCPIDOverTPC = sqrt(152/N_PID) / fNormNClustersTPC as input")
+
+# fNClsSharedOverTPC = N_shared / N_TPC, with N_TPC = 152 / fNormNClustersTPC^2, clipped to [0, 1]
+if use_shared_ratio:
+    labels = np.array(["fNClsSharedOverTPC" if l == "fNormNClustersShared" else l for l in labels])
+    shared_index = np.where(labels == 'fNClsSharedOverTPC')[0][0]
+    ncl_index = np.where(labels == 'fNormNClustersTPC')[0][0]
+    mask_shared = (fit_data[:, shared_index] >= 0) & (fit_data[:, ncl_index] > 0)
+    LOG.info(f"Removing {np.sum(~mask_shared)} of {len(mask_shared)} tracks with fNormNClustersShared < 0 or fNormNClustersTPC <= 0")
+    fit_data = fit_data[mask_shared]
+    shared_frac = fit_data[:, shared_index] * fit_data[:, ncl_index]**2 / 152.
+    LOG.info(f"fNClsSharedOverTPC > 1 (clipped to 1) for {np.sum(shared_frac > 1)} of {len(shared_frac)} tracks")
+    fit_data[:, shared_index] = np.clip(shared_frac, 0., 1.)
+    LOG.info("Using fNClsSharedOverTPC = N_shared / N_TPC as input")
 
 if "fPhi" in CONFIG['createTrainingDatasetOptions']['labels_x']:
     LOG.info("Using phi option in CreateDataset and calculate the delta phi angle (within a given ALICE sector)")

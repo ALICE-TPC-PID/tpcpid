@@ -33,6 +33,7 @@ from base import *
 from neural_network_class.NeuralNetworkClasses.extract_from_root import *
 from neural_network_class.NeuralNetworkClasses.dataset_loading import *
 from neural_network_class.NeuralNetworkClasses.NN_class import *
+from neural_network_class.NeuralNetworkClasses.sigmaref_model import SigmaRefFull
 
 LOG = logger(min_severity=CONFIG["process"].get("severity", "DEBUG"), task_name="train_single_sigma")
 
@@ -52,6 +53,11 @@ LABELS_X        = CONFIG['createTrainingDatasetOptions']['labels_x']
 LABELS_Y        = CONFIG['createTrainingDatasetOptions']['labels_y']
 BB_PARAMS       = CONFIG['output']['fitBBGraph']['BBparameters']
 EPOCHS          = CONFIG['trainNeuralNetOptions']['numberOfEpochs']
+# optional longer training for the FULL network only (default: same as MEAN / SIGMA)
+EPOCHS_FULL     = CONFIG['trainNeuralNetOptions'].get('numberOfEpochsFull', EPOCHS)
+NN_VERSION      = evaluate_nn_version(CONFIG)
+# FULL network fixed by the NN version (NNv6, NNv7); None: as in the nnconfig file
+FULL_SETTINGS   = FULL_NETWORK_SETTINGS.get(NN_VERSION)
 
 ########### Print the date, time and location for identification ###########
 
@@ -131,8 +137,19 @@ elif args.train_mode == "FULL":
 
     dict_config = deepcopy(nnconfig.DICT_FULL)
     dict_config["NET_DEF"]["n_neurons_input"] = len(LABELS_X)
-    dict_config["NET_TRAINING"]["epochs"] = EPOCHS
+    dict_config["NET_TRAINING"]["epochs"] = EPOCHS_FULL
+    LOG.info(f"FULL network: training for {EPOCHS_FULL} epochs")
     dict_config["NET_TRAINING"]["loss_function"] = weighted_mse_loss
+    if FULL_SETTINGS is not None:
+        dict_config["NET_DEF"]["n_layers"] = FULL_SETTINGS["n_layers"]
+        dict_config["NET_DEF"]["n_neurons_intermediate"] = FULL_SETTINGS["n_neurons"]
+        if FULL_SETTINGS["loss"] == "sigmaref":
+            dict_config["NET_TRAINING"]["loss_function"] = sigmaref_full_loss(
+                sigma_ref=FULL_SETTINGS["sigma_ref"], lam=FULL_SETTINGS["lambda"])
+        LOG.info(f"FULL network of NNv{NN_VERSION}: {FULL_SETTINGS['n_layers']} x {FULL_SETTINGS['n_neurons']}, "
+                 f"loss: {FULL_SETTINGS['loss']}"
+                 + (f" (sigma_ref = {FULL_SETTINGS['sigma_ref']}, lambda = {FULL_SETTINGS['lambda']})"
+                    if FULL_SETTINGS["loss"] == "sigmaref" else ""))
 
     mean_config = deepcopy(nnconfig.DICT_MEAN)
     mean_config["NET_DEF"]["n_neurons_input"] = len(LABELS_X)
@@ -164,7 +181,10 @@ else:
 
 ##### Network training #####
 
-NeuralNet = NN(nnconfig.model(dict_config))
+if args.train_mode == "FULL" and FULL_SETTINGS is not None and FULL_SETTINGS["loss"] == "sigmaref":
+    NeuralNet = NN(SigmaRefFull(nnconfig.model(dict_config), sigma_ref=FULL_SETTINGS["sigma_ref"]))
+else:
+    NeuralNet = NN(nnconfig.model(dict_config))
 
 ### data preparation
 X_train, X_test, y_train, y_test = train_test_split(X, y, **dict_config["DATA_SPLIT"])

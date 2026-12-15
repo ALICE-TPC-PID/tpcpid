@@ -456,6 +456,10 @@ class NN():
 
             model = model.to("cpu", dtype=torch.float32)
             example_data = example_data.to(device="cpu", dtype=torch.float32)
+            # torch.export specialises dimensions of size 1: with a single example track, outputs built with
+            # Slice/Concat (e.g. SigmaRefFull) get a fixed batch dimension of 1. Export with at least 2 tracks.
+            if example_data.dim() > 1 and example_data.shape[0] == 1:
+                example_data = example_data.repeat(2, 1)
 
             torch.onnx.export(model,                                            # model being run
                                 example_data,                                   # model input (or a tuple for multiple inputs)

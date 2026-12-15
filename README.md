@@ -112,6 +112,32 @@ Most important settings
 - ```process```: Describes the processes which are to be executed. These are used in ```run/src/run_framework.py```
 - ```trainNeuralNetOptions```: Specifies all the options which are used to train the neural networks
     - Set the path to the nnconfig.py (```trainNeuralNetOptions/configuration```) correctly. You will not need to modify it, the default settings should be fine for running.
+    - ```trainNeuralNetOptions/numberOfEpochsFull``` (optional): number of epochs of the FULL network, default ```numberOfEpochs```. All trainings share ```trainNeuralNetOptions/slurm/time```, so set it large enough for the FULL network.
+
+### NN versions
+
+The NN version is determined from the configuration (```framework/base/config_tools.py: evaluate_nn_version```) and appended to the output name as ```_NNv<version>```. Versions are plain integers, as required by O2Physics.
+
+| Version | Inputs (```labels_x```) | FULL network |
+|---|---|---|
+| 1 | base inputs | from nnconfig.py |
+| 2 | + ```fFt0Occ``` | from nnconfig.py |
+| 3 | + ```fHadronicRate``` | from nnconfig.py |
+| 4 | + ```fPhi``` (within-sector phi) | from nnconfig.py |
+| 5 | as 4, phi recalculated at the TPC entrance (```phiEntrance```) | from nnconfig.py |
+| 6 | NNv6 inputs (below) | 8 layers x 10 neurons, MSE on [mu, mu + sigma] |
+| 7 | NNv6 inputs (below) | 8 layers x 10 neurons, "sigmaref" loss |
+
+NNv6 and NNv7 use exactly these inputs, in this order:
+```fTPCInnerParam, fTgl, fSigned1Pt, fMass, fNormMultTPC, fNormNClustersTPC, fFt0Occ, fHadronicRate, fPhi, fPhiGlobal, fNClsTPCPIDOverTPC, fNClsSharedOverTPC```
+
+- ```fPhi```: phi within the TPC sector, phi mod (pi/9); ```fPhiGlobal```: global phi in [0, 2pi). Both are computed from the ```fPhi``` branch of the skimmed tree.
+- ```fNClsTPCPIDOverTPC``` = sqrt(N_TPC / N_PID), from the ```fNormNClustersTPCPID``` branch (raw count) and ```fNormNClustersTPC```.
+- ```fNClsSharedOverTPC``` = N_shared / N_TPC (clipped to [0, 1]), from the ```fNormNClustersShared``` branch (raw count).
+
+NNv7 is selected with ```"trainNeuralNetOptions": {"fullNetworkLoss": "sigmaref"}``` (default ```"mse"```: NNv6). Its FULL network learns mu and sigma in units of sigma_ref = 0.07, mu = 1 + sigma_ref * z0 and sigma = sigma_ref * softplus(z1) > 0, with the loss mean(((mu - mu_t)/sigma_ref)^2) + 4 * mean(((sigma - sigma_t)/sigma_ref)^2) against the MEAN and SIGMA networks. The exported ONNX has the same interface as for NNv6, output [mu, mu + sigma]. 300 epochs (```numberOfEpochsFull```) are sufficient for convergence.
+
+Optional V0 cleaning (recommended for NNv6 / NNv7): ```"createTrainingDatasetOptions": {"v0MomentumConsistency": {"activate": true, "maxRelDiff": 0.25, "minMomentum": 1.0}}``` rejects V0 daughters with fTPCInnerParam > minMomentum and |fTPCInnerParam / p_global - 1| > maxRelDiff.
 
 
 ~ Christian Sonnabend, Jonathan Witte (Dec. 2025)
